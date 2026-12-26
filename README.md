@@ -9,7 +9,7 @@ It does nothing without the Quill app, and it contains no sounds.
 In Foundry go to **Add-on Modules → Install Module**, paste this manifest URL and click **Install**:
 
 ```
-https://github.com/Theholycole/project-quill-foundry/releases/latest/download/module.json
+https://raw.githubusercontent.com/Theholycole/project-quill-foundry/main/module.json
 ```
 
 1. Turn on **Project Quill** under Manage Modules.
