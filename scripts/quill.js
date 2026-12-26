@@ -53,23 +53,24 @@ const startSounds=KEY_FROM_SETTINGS=>{
     zombie:"zombies? ghouls? ghasts? mumm(y|ies)",
     skeleton:"skeletons? skeletal",
     ghost:"ghosts? wraiths? banshees? specters? poltergeists?",
-    giant:"trolls? ogres? cyclops(es)? ettins? titans?",
+    gargoyle:"gargoyles?",
+    giant:"trolls? ogres?(?!\\sspider) cyclops(es)? ettins? titans?",
     construct:"golems? clockwork animated",
     snake:"snakes? serpents? vipers? cobras? pythons? anacondas? asps? adders? rattlesnakes? boas?",
     frog:"frogs? toads?",
     reptile:"lizards? crocodiles? alligators? geckos? iguanas? chameleons? turtles? tortoises? basilisks? hydras?",
     crow:"crows? ravens? rooks? magpies? jackdaws?",
     bird:"\\w*birds? eagles? hawks? falcons? owls? vultures? condors? griffons? griffins? roc harp(y|ies) cockatrices? roosters? chickens? parrots? geese goose swans? ostrich(es)? axe ?beaks? pteranodons?",
-    cat:"\\w*cats? lions? lioness(es)? tigers? panthers? leopards? lynx(es)? jaguars? cheetahs? cougars? pumas? smilodons? manticores?",
+    cat:"\\w*cats? lions? lioness(es)? tigers? panthers? leopards? lynx(es)? jaguars? cheetahs? cougars? pumas? smilodons? manticores? sphinx(es)?",
     rat:"rats? mouse mice bats? weasels? squirrels? badgers? wolverines? rabbits? hares? otters? beavers?",
     ape:"apes? monkeys? gorillas? chimpanzees? baboons? orangutans?",
-    bull:"bulls? cows? cattle ox(en)? bisons? buffalos? aurochs rhinoceros(es)? rhinos? hippopotamus hippos? elephants? mammoths? mastodons? moose elks? deer stags? camels? goats? rams? sheep gorgons?",
+    bull:"minotaurs? bulls? cows? cattle ox(en)? bisons? buffalos? aurochs rhinoceros(es)? rhinos? hippopotamus hippos? elephants? mammoths? mastodons? moose elks? deer stags?(?!\\sbeetle) camels? goats? rams? sheep gorgons?",
     pig:"pigs? boars? hogs? warthogs? daeodons?",
-    horse:"\\w*horses? pon(y|ies) mules? donkeys? pegasus unicorns? hippogriffs? nightmares? zebras?",
+    horse:"(?!sea)\\w*horses? pon(y|ies) mules? donkeys? pegasus unicorns? hippogriffs? nightmares? zebras?",
     seal:"seals? walrus(es)? sea lions?",
     octopus:"octopus(es)? squids? krakens? cuttlefish",
     fish:"\\w*fish(es)? sharks? piranhas? eels? barracudas? megalodons? gar whales? orcas? dolphins? crabs? lobsters?",
-    flier:"\\w*wasps? hornets? \\w*bees? \\w*fl(y|ies) \\w*moths? locusts? mosquito(e?s)? gnats? cicadas?",
+    flier:"\\w*wasps? hornets? \\w*bees? \\w*fl(y|ies) moths? locusts? mosquito(e?s)? gnats? cicadas?",
     insect:"\\w*spiders? scorpions? ants? beetles? centipedes? millipedes? mantis(es)? insects? ankhravs? ticks? leech(es)? worms? \\w*worms? tarantulas? cockroach(es)? roach(es)?",
     dog:"dogs? \\w*hounds? \\w*wol(f|ves) wargs? worgs? hyenas? hyaenodons? jackals? fox(es)? coyotes?",
   }).map(([kind,words])=>[kind,new RegExp("\\b(were)?("+words.replace(/(sea|axe) (\??)/g,"$1_$2").split(" ").join("|").replaceAll("_"," ")+")\\b")]);
@@ -104,9 +105,12 @@ const startSounds=KEY_FROM_SETTINGS=>{
     if (!actor || token?.hidden) return null;
     const traits=list(actor.traits).length ? list(actor.traits) : list(actor.system?.traits?.value);
     const slug=String(actor.slug ?? actor.name ?? "").toLowerCase().replace(/-/g," ");
-    // People can be called Wolf or Raven. Only shapeshifters and talking animals take a hint from their name.
-    const named=!traits.includes("humanoid") || ["werecreature","beastkin","awakened-animal"].some(x=>traits.includes(x));
-    return {traits:[...HINTS.filter(([,words])=>named && words.test(slug)).map(([hint])=>hint),...traits],
+    // People can be called Wolf or Raven. Only shapeshifters, talking animals and beast people such as minotaurs take a hint from their name.
+    const has=x=>traits.includes(x);
+    const named=!has("humanoid") || ["werecreature","beastkin","awakened-animal"].some(has) || has("beast") && !has("human") || /\b(minotaurs?|harp(y|ies))\b/.test(slug);
+    // A clockwork serpent is a machine first.
+    const fits=hint=>named && !(has("construct") && !["construct","skeleton","gargoyle"].includes(hint));
+    return {traits:[...HINTS.filter(([hint,words])=>fits(hint) && words.test(slug)).map(([hint])=>hint),...traits],
       size:actor.size ?? actor.system?.traits?.size?.value ?? "med",character:actor.type==="character",armor:armorOf(actor),
       sex:sexOf(actor.system?.details),pack:packOf(actor),
       voice:voiceOf(token?.uuid ?? actor.uuid)};
@@ -160,7 +164,8 @@ const startSounds=KEY_FROM_SETTINGS=>{
         if (!["action","feat","consumable"].includes(item?.type)) return;
         const own=deed(m.actor ?? item.actor,from(item.name));
         const passive=(item.system?.actionType?.value ?? "")==="passive";
-        const ability=own.act || passive ? "" : abilityOf(item.name,m.actor ?? item.actor,[],traits);
+        // An aura that the GM shows in chat is meant to be noticed. Senses, defenses and other quiet facts are not.
+        const ability=own.act || passive && ((m.actor ?? item.actor)?.type!=="npc" || QUIET.test(item.name)) ? "" : abilityOf(item.name,m.actor ?? item.actor,[],traits,!passive);
         if (!firstCheck("act "+key,1500)) return;
         heard.delete(key);
         if (own.act || ability) {
@@ -257,6 +262,9 @@ const startSounds=KEY_FROM_SETTINGS=>{
   let quill=null, last={}, waiting;
   function meet(reply){
     if (!reply?.id) return;
+    if (typeof reply.recording==="number") window.quillLogger?.recording?.(reply.recording);
+    // Most answers are short: Quill is still there, and whether it records.
+    if (!reply.places && !reply.abilities) return;
     try {localStorage.setItem("quill-names",JSON.stringify(reply));} catch {}
     if (reply.id===quill?.id) {quill=reply;return;}
     // Quill was started again, so it does not know the scene yet.
@@ -398,16 +406,19 @@ const startSounds=KEY_FROM_SETTINGS=>{
   // These broad standalone aliases need a more specific wording in compound names.
   // A creature restriction already supplies context (for example, a horse's kick).
   const standalone=new Set(["read","book","stun","steal","kick","aura"]);
-  function abilityOf(name,actor,types=[],traits=[]){
+  const QUIET=/\b(sens\w*|sight|vision|darkvision|telepathy|\w*speech|saves?|status|immun\w*|resist\w*|weakness\w*|vulnerab\w*|susceptib\w*|blindness|empathy|lore|void healing|negative healing|swarm mind|slow|armor|camouflage|stride|passage|constant spells|at-will|items?|troop|bound|adaptation|acclimation|evasion|mobility|skill|proficiency|specialization)\b/i;
+  // any: this creature just did something, so when no words fit it still answers with its own voice.
+  function abilityOf(name,actor,types=[],traits=[],any=false){
     const own=from(name), said=from(name,types,traits), kinds=actor ? from(creature(actor)?.traits ?? []) : new Set();
     const alternatives=words=>String(words ?? "").split("/").map(plain);
     const families=new Set(["animal","beast","humanoid","undead","fiend","elemental"]);
     const glue=new Set(["a","an","the","of","and","to","in","on","with"]);
     const title=plain(name).join(" ");
+    const rankOf=who=>Math.max(0,...alternatives(who).map(need=>
+      need.length && need.every(w=>kinds.has(w)) ? need.length+(need.some(w=>!families.has(w)) ? 1 : 0) : 0));
     let best="",specific=false,length=0,narrowness=0,exact=false;
     for (const [ability,{names:words,who}] of Object.entries(names().abilities ?? {})) {
-      const rank=who ? Math.max(0,...alternatives(who).map(need=>
-        need.length && need.every(w=>kinds.has(w)) ? need.length+(need.some(w=>!families.has(w)) ? 1 : 0) : 0)) : 0;
+      const rank=who ? rankOf(who) : 0;
       if (who && !rank) continue;
       for (const need of alternatives(words)) {
         if (!need.every(w=>said.has(w)) || !need.some(w=>own.has(w) && !glue.has(w))) continue;
@@ -422,22 +433,30 @@ const startSounds=KEY_FROM_SETTINGS=>{
         best=ability;specific=!!who;length=need.length;narrowness=rank;exact=same;
       }
     }
+    if (best || !any || actor?.type==="character") return best;
+    for (const [ability,{names:words,who}] of Object.entries(names().abilities ?? {})) {
+      if (words!=="*") continue;
+      const rank=rankOf(who);
+      if (rank>narrowness) {best=ability;narrowness=rank;}
+    }
     return best;
   }
   // The other folders of a creature are named after what it does. The one with the most fitting words plays.
   // Glue words, such as spell, only count beside a word that says more.
   function deed(actor,said,glue=[]){
     const by=packOf(actor), folders=by ? names().creatures[by] ?? [] : [], all=new Set([...said,...from(glue)]);
-    return {by,act:match(bare(folders.filter(x=>plain(x).some(w=>said.has(w)))),all)};
+    // Big creatures sound deeper than small ones.
+    const size=actor?.size ?? actor?.system?.traits?.size?.value ?? "med";
+    return {by,size,act:match(bare(folders.filter(x=>plain(x).some(w=>said.has(w)))),all)};
   }
   // Teeth, claws and tails have sounds of their own. Weapons keep theirs.
   const strikeDeed=(actor,f)=>({ability:["natural","unarmed"].includes(weapon(f)) || (weapon(f)==="thrown" && f.item?.type!=="weapon") ? abilityOf(f.item?.name ?? "",actor) : "",...deed(actor,from("attack strike",weapon(f),weapon(f)==="bow" || weapon(f)==="gun" ? "ranged" : "",
     weapon(f)==="natural" || weapon(f)==="unarmed" ? "melee" : "",f.item?.name,f.types,f.traits))});
   const castDeed=(actor,tradition)=>deed(actor,from("spell cast magic",tradition));
   const impactDeed=(actor,f,tradition)=>{
-    const {by,act}=deed(actor,from(f.item?.name,f.types,f.traits.filter(x=>x!==tradition)),["spell magic ability",tradition ?? ""]);
-    const ability=f.item?.type!=="spell" && !f.saved?.some(o=>/^(origin:)?item:type:spell$/.test(o)) ? abilityOf(f.item?.name ?? "",actor,f.types,f.traits) : "";
-    return {by,impact:act,ability};
+    const {by,act,size}=deed(actor,from(f.item?.name,f.types,f.traits.filter(x=>x!==tradition)),["spell magic ability",tradition ?? ""]);
+    const ability=f.item?.type!=="spell" && !f.saved?.some(o=>/^(origin:)?item:type:spell$/.test(o)) ? abilityOf(f.item?.name ?? "",actor,f.types,f.traits,!!f.item && f.item.type!=="weapon") : "";
+    return {by,impact:act,ability,size};
   };
   function chooseCreature(){
     const selected=canvas?.tokens?.controlled?.[0]?.actor;
@@ -459,7 +478,8 @@ const startSounds=KEY_FROM_SETTINGS=>{
       if (hooks) return;
       hooks=[["createChatMessage",onMessage],["updateChatMessage",onCard],["updateScene",onScene],["renderSceneConfig",onSceneConfig],
         ["updateCombat",check],["deleteCombat",check]].map(([name,fn])=>[name,Hooks.on(name,fn)]);
-      pulse=setInterval(()=>send({kind:"hello"}),20000);
+      let beat=0;
+      pulse=setInterval(()=>send({kind:"hello",...(++beat%4 && quill ? {id:quill.id} : {})}),5000);
       send({kind:"hello"});
     },
     stop(){
@@ -524,6 +544,16 @@ const startLogger=()=>{
   panel.append(status);
   const summary = document.createElement("div");
   panel.append(summary);
+  // Quill says when a recording runs, so nobody forgets the log that belongs to it.
+  const reminder=document.createElement("div");
+  reminder.style.cssText="display:none;background:#8a4b08;padding:6px;border-radius:4px;margin:4px 0;font-weight:bold";
+  panel.append(reminder);
+  let recordingSince=0;
+  function reminderText(){
+    if (!recordingSince) return "";
+    if (running) return data.startMs<recordingSince ? "This log started before the recording, so they cannot be matched. Press Stop, then Start." : "";
+    return data?.startMs>=recordingSince ? "" : "Quill is recording. Press Start here, so the rolls are matched to the audio.";
+  }
   const controls = {};
   let expanded=false;
   function checkDraft() {
@@ -546,6 +576,9 @@ const startLogger=()=>{
     controls[name] = b;
   }
   function refresh() {
+    const due=reminderText();
+    reminder.textContent=due;
+    reminder.style.display=due?"block":"none";
     const sounds=window.quillSounds;
     controls.Sounds.style.display=sounds?"inline-block":"none";
     for(const name of ["Scene sound","Creature sound"])controls[name].style.display=sounds?.chooseScene?"inline-block":"none";
@@ -561,7 +594,7 @@ const startLogger=()=>{
     controls.Previous.disabled = !previous;
     if(downloadStatus) status.textContent+=" • "+downloadStatus;
     controls.Resume.disabled = !data || running || conflict;
-    summary.textContent=running?"Stop downloads the log. No Sync needed on the same PC.":
+    summary.textContent=running?"Press Stop here before you stop the recording. The log is then matched by itself, without Sync.":
       "Start only after everyone agrees to local logging of names, rolls, cards, movement and resources.";
     if (!running && data) {
       const count=(type,field)=>data.events.filter(e=>e.type===type &&
@@ -671,7 +704,14 @@ const startLogger=()=>{
   button("Creature sound",()=>window.quillSounds?.chooseCreature());
   button("More",()=>{expanded=!expanded;refresh();});
   button("Hide",()=>{panel.hidden=true;panel.style.display="none";});
-  window.quillLogger={version,refresh,show(){panel.hidden=false;panel.style.display="block";refresh();}};
+  window.quillLogger={version,refresh,show(){panel.hidden=false;panel.style.display="block";refresh();},
+    recording(since){
+      if (since===recordingSince) return;
+      recordingSince=since;
+      if (!reminderText()) return refresh();
+      window.quillLogger.show();
+      ui.notifications.warn(reminderText());
+    }};
   refresh();
   function listen(name,fn){
     Hooks.on(name,(...args)=>{

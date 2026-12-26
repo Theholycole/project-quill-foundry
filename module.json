@@ -1,7 +1,7 @@
 {
   "id": "project-quill",
   "title": "Project Quill",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Lets Quill on the GM's own PC play sounds for attacks, spells, saves and scenes, and keeps the recording log.",
   "url": "https://github.com/Theholycole/project-quill-foundry",
   "manifest": "https://raw.githubusercontent.com/Theholycole/project-quill-foundry/main/module.json",
