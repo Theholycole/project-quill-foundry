@@ -5,7 +5,7 @@ const startSounds=KEY_FROM_SETTINGS=>{
 // Run it once after Foundry loads. The panel starts the recording log and turns the sounds on or off.
 // This first part is the sounds. The second part is the logger.
 // It sends Quill on this PC only what kind of result happened, and which of Quill's own places and moods suit the active scene.
-// Never names, text or numbers rolled.
+// Never names, text or numbers rolled. A sound that you chose in Quill for something is asked for by the name you gave it there.
 (() => {
   const KEY=KEY_FROM_SETTINGS, URL="http://127.0.0.1:47831/foundry";
   if (!game.user.isGM || game.system.id!=="pf2e")
@@ -34,7 +34,7 @@ const startSounds=KEY_FROM_SETTINGS=>{
       if (warned===problem || quiet && problem==="closed") return;
       warned=problem;
       ui.notifications.warn(problem==="key" ? "Quill has a different pairing key. Copy it from Quill again." :
-        "Quill is not answering. In Quill, open Audio and press Test on this PC or Turn on Foundry sounds. If Firefox asks to reach apps on this device, allow it.");
+        "Quill is not answering. In Quill, open Audio and turn on Play sounds on this PC or press Turn on Foundry sounds. If Firefox asks to reach apps on this device, allow it.");
     }
   }
   const publicMessage=m=>!m.blind && !m.whisper?.length && m.isContentVisible!==false &&
@@ -161,43 +161,47 @@ const startSounds=KEY_FROM_SETTINGS=>{
       // An ability posted to chat starts a new use of it. With a folder of its own it sounds now, otherwise with its rolls.
       if (!spell && key) {
         const item=m.item, traits=list(item?.system?.traits?.value);
-        if (!["action","feat","consumable"].includes(item?.type)) return;
+        const mine=item && item.type!=="spell" ? mineOf(item.name) : "";
+        if (!mine && !["action","feat","consumable"].includes(item?.type)) return;
         const own=deed(m.actor ?? item.actor,from(item.name));
         const passive=(item.system?.actionType?.value ?? "")==="passive";
         // An aura that the GM shows in chat is meant to be noticed. Senses, defenses and other quiet facts are not.
         const ability=own.act || passive && ((m.actor ?? item.actor)?.type!=="npc" || QUIET.test(item.name)) ? "" : abilityOf(item.name,m.actor ?? item.actor,[],traits,!passive);
         if (!firstCheck("act "+key,1500)) return;
         heard.delete(key);
-        if (own.act || ability) {
+        if (own.act || ability || mine) {
           heard.set(key,Date.now());
-          return {kind:"act",...own,ability,traits};
+          return {kind:"act",...own,ability,mine,traits};
         }
       }
       if (!spell || !list(origin?.rollOptions).includes("origin:action:slug:cast-a-spell")) return;
       const f=facts(m), check=f.item?.system?.defense?.save || f.traits.includes("attack") ||
         f.saved.some(o=>/item:defense:(fortitude|reflex|will)$/.test(o));
       // Healing sounds as it is cast, even when the spell can also harm the undead.
-      const now=!check || f.traits.includes("healing");
+      const mine=mineOf(f.item?.name);
+      if (mine && key) heard.set("mine "+key,Date.now());
+      const now=!check || !!mine || f.traits.includes("healing");
       if (now) heard.set(key,Date.now()); else heard.delete(key);
       const tradition=flags.casting?.tradition ?? ["arcane","divine","occult","primal"].find(x=>f.from("trait:").includes(x));
       const actor=m.actor ?? m.speakerActor;
-      return {kind:"cast",...castDeed(actor,tradition),impact:impactDeed(actor,f,tradition).impact,tradition,types:f.types,traits:f.traits,element:now};
+      return {kind:"cast",...castDeed(actor,tradition),impact:impactDeed(actor,f,tradition).impact,tradition,types:f.types,traits:f.traits,mine,element:now};
     }
     // Demoralize, Grapple, Trip and other skill actions.
     const action=c && (c.type==="skill-check" || (c.type==="attack-roll" && c.action && c.action!=="strike")) &&
       (c.action ?? list(c.options).map(o=>String(o).match(/^action:([a-z-]+)$/)?.[1]).find(Boolean));
     if (action) {
       const name=String(action).replace(/-/g," "), actor=m.actor ?? m.speakerActor;
-      const own=deed(actor,from(name)), ability=own.act ? "" : abilityOf(name,actor);
-      return own.act || ability ? {kind:"act",...own,ability} : undefined;
+      const own=deed(actor,from(name)), ability=own.act ? "" : abilityOf(name,actor), mine=mineOf(name);
+      return own.act || ability || mine ? {kind:"act",...own,ability,mine} : undefined;
     }
     if (!c?.outcome) return;
     if (c.type==="saving-throw") {
       const f=facts(m), spell=f.item?.type==="spell" || origin?.type==="spell";
-      return {kind:"save",...impactDeed(f.item?.actor ?? find(origin?.actor),f),outcome:c.outcome,types:f.types,traits:f.traits,
+      const mine=mineOf(f.item?.name), first=!!key && firstCheck(key) && !(mine && spell && played(key));
+      return {kind:"save",...impactDeed(f.item?.actor ?? find(origin?.actor),f),outcome:c.outcome,types:f.types,traits:f.traits,mine,
         damaging:spell ? f.damaging || f.types.length>0 : null,
         source:spell ? "spell" : f.item?.type==="weapon" || origin?.type==="weapon" || f.saved.includes("item:type:weapon") ? "weapon" : "ability",
-        weapon:weapon(f),element:!!key && firstCheck(key),target:creature(m.actor ?? m.speakerActor,m.token)};
+        weapon:weapon(f),element:first,target:creature(m.actor ?? m.speakerActor,m.token)};
     }
     if (!["attack-roll","spell-attack-roll"].includes(c.type)) return;
     const f=facts(m), token=find(c.target?.token), actor=token?.actor ?? find(c.target?.actor);
@@ -205,35 +209,40 @@ const startSounds=KEY_FROM_SETTINGS=>{
     // Trip, Grapple and other skill attacks have no weapon swing of their own.
     if (!spell && c.action && c.action!=="strike") return;
     // One roll for each target of the same attack arrives almost at once. Separate attacks take longer.
-    return {kind:spell ? "spell-attack" : "strike",...(spell ? impactDeed : strikeDeed)(m.actor ?? m.speakerActor,f),quiet:!!key && !firstCheck("attack "+key,1500),outcome:c.outcome,weapon:spell ? undefined : weapon(f),
+    const mine=mineOf(f.item?.name), again=!!key && !firstCheck("attack "+key,1500);
+    return {kind:spell ? "spell-attack" : "strike",mine,...(spell ? impactDeed : strikeDeed)(m.actor ?? m.speakerActor,f),quiet:again || !!mine && spell && played(key),outcome:c.outcome,weapon:spell ? undefined : weapon(f),
       types:f.types,traits:f.traits,damaging:spell ? f.damaging || f.types.length>0 : true,
       target:creature(actor?.actor ?? actor,token)};
   }
+  // A spell that already played your sound when it was cast is not heard again with its attack or saves, however late they come.
+  // Casting it again posts a new cast, and that one plays.
+  const played=(key,within=Infinity)=>!!key && heard.has("mine "+key) && Date.now()-heard.get("mine "+key)<within;
   // PF2e Automatic Spell Resolution rolls on its own card instead of posting a chat roll for each target.
-  const CARD="pf2e-automatic-resolution", done=new Set();
+  const CARD="pf2e-automatic-resolution", done=new Set(), heardResults=new Map();
+  const castOf=(m,state)=>JSON.stringify([state.castId ?? m.id]);
   function readCard(m){
     const card=m.flags?.[CARD], basic=card?.basicSaveState, direct=card?.immediateCast, found=[];
     const state=basic ?? direct;
     // Hone Spell also posts a normal roll, and that one plays.
     if (!Array.isArray(state?.targets) || state.gmOnly || state.blind || state.shapeHone) return found;
-    // The same result never sounds twice. A Hero Point that changes the result does sound, without the spell again.
+    // A result sounds when it changes, also when it changes back, and never twice in a row. The spell does not sound again.
     const cast=state.castId ?? m.id;
     const results=basic ? t=>[[t.degree,state.saveStatistic==="spell-attack"],[t.secondary?.degree,false]] :
       t=>[[t.attack?.degree,true],[t.save?.degree,false]];
     for (const t of state.targets) {
       if (!t || t.excluded || t.mode==="unaffected" || t.mode==="object") continue;
       results(t).forEach(([outcome,attack],stage)=>{
-        const id=JSON.stringify([cast,t.id ?? t.tokenUuid ?? t.actorUuid,stage,outcome]);
-        if (!outcome || done.has(id)) return;
-        done.add(id);
+        const id=JSON.stringify([cast,t.id ?? t.tokenUuid ?? t.actorUuid,stage]);
+        if (!outcome || heardResults.get(id)===outcome) return;
+        heardResults.set(id,outcome);
         found.push({t,outcome,attack});
       });
     }
     return found.map(({t,outcome,attack})=>{
       const f=facts({flags:{pf2e:{}},item:find(state.sourceItemUuid)}), token=find(t.tokenUuid);
-      const effect=JSON.stringify([cast]), first=!done.has(effect);
+      const effect=castOf(m,state), mine=mineOf(f.item?.name), first=!done.has(effect) && !(mine && played(state.sourceItemUuid,60000));
       done.add(effect);
-      return {kind:attack ? "spell-attack" : "save",...impactDeed(f.item?.actor ?? m.actor,f),outcome,types:f.types,traits:f.traits,
+      return {kind:attack ? "spell-attack" : "save",...impactDeed(f.item?.actor ?? m.actor,f),mine,outcome,types:f.types,traits:f.traits,
         damaging:f.known ? f.types.length>0 : null,element:first,quiet:!first,
         target:creature(token?.actor ?? find(t.actorUuid),token)};
     });
@@ -245,8 +254,18 @@ const startSounds=KEY_FROM_SETTINGS=>{
   }
   async function onMessage(m){
     const card=m.flags?.[CARD], state=card?.basicSaveState ?? card?.immediateCast;
+    // A card for the GM alone stays silent, also when the message around it is public.
+    if (state?.gmOnly || state?.blind) return;
     // A resolution card may also carry normal PF2e roll metadata. Only one path owns it.
-    if (Array.isArray(state?.targets) && !state.shapeHone) return onCard(m);
+    if (Array.isArray(state?.targets) && !state.shapeHone) {
+      // Your own sound for a spell plays as it is cast, before anyone has rolled.
+      try {
+        const event=publicMessage(m) && !m.rolls?.length && mineOf(m.item?.name) && read(m);
+        // The card remembers its own cast, because its results can come minutes later.
+        if (event?.kind==="cast") {done.add(castOf(m,state));await send(event);}
+      } catch(error) {console.warn("Quill sounds skipped a message",error);}
+      return onCard(m);
+    }
     try {
       if (!publicMessage(m)) return;
       const event=read(m);
@@ -418,6 +437,7 @@ const startSounds=KEY_FROM_SETTINGS=>{
       need.length && need.every(w=>kinds.has(w)) ? need.length+(need.some(w=>!families.has(w)) ? 1 : 0) : 0));
     let best="",specific=false,length=0,narrowness=0,exact=false;
     for (const [ability,{names:words,who}] of Object.entries(names().abilities ?? {})) {
+      if (ability.startsWith("*")) continue;
       const rank=who ? rankOf(who) : 0;
       if (who && !rank) continue;
       for (const need of alternatives(words)) {
@@ -440,6 +460,11 @@ const startSounds=KEY_FROM_SETTINGS=>{
       if (rank>narrowness) {best=ability;narrowness=rank;}
     }
     return best;
+  }
+  // The Foundry board in Quill: your own sounds for a spell, ability or item by its name. They come before all others.
+  function mineOf(name){
+    const board=Object.entries(names().abilities ?? {}).filter(([key])=>key.startsWith("*")).map(([key,x])=>[key,x.names]);
+    return name && board.length ? match(Object.fromEntries(board),from(name)) : "";
   }
   // The other folders of a creature are named after what it does. The one with the most fitting words plays.
   // Glue words, such as spell, only count beside a word that says more.
